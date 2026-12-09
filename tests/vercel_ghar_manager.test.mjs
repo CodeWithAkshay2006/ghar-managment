@@ -15,6 +15,7 @@ import {
 } from '../lib/security.js';
 import { createSheetsRepo, SHEET_SCHEMAS } from '../lib/sheetsClient.js';
 import { createInventoryService } from '../lib/inventoryService.js';
+import { HOUSEHOLD_PRESETS } from '../lib/householdPresets.js';
 import { parseWithRules } from '../lib/ruleParser.js';
 import { createVoiceService } from '../lib/geminiService.js';
 import { matchProductInCatalog } from '../lib/productMatcher.js';
@@ -305,6 +306,44 @@ test('RuleParser & GeminiService: Hinglish/Hindi commands, fallback resilience, 
   const ruleShop = parseWithRules('Parle G aur namkeen shopping list mein daal do', activeProducts, 'hinglish');
   assert.equal(ruleShop.intent, 'ADD_SHOPPING_ITEM');
   assert.equal(ruleShop.items.length, 2);
+
+  // 4) Universal cross-browser audio recording (Firefox audio/ogg, Safari audio/mp4, Chrome audio/webm)
+  nextGeminiJson = {
+    transcript: '2 packet Good Day add kar do',
+    intent: 'ADD_STOCK',
+    items: [{ product_name: 'Good Day', quantity: 2, unit: 'packet' }],
+    needs_clarification: false,
+    clarification_question: null,
+    response_language: 'hinglish'
+  };
+  const oggRes = await voice.interpretVoiceAudio('data:audio/ogg;base64,T2dnUwACAAAA', 'audio/ogg;codecs=opus', 'hinglish');
+  assert.equal(oggRes.type, 'CONFIRMATION');
+  assert.equal(oggRes.transcript, '2 packet Good Day add kar do');
+  assert.equal(oggRes.items[0].product_name, 'Good Day Biscuits');
+
+  await assert.rejects(() => voice.interpretVoiceAudio('AAAA', 'text/html', 'english'), /Unsupported audio format/i);
+});
+
+test('Household presets: all 8 categories covered with Hindi/Hinglish/English & bulkCreateProducts works', async () => {
+  const mock = createSheetsApiMock();
+  const repo = createSheetsRepo({ env: mock.env, fetchImpl: mock.fetchImpl });
+  const inv = createInventoryService(repo);
+
+  const snapshot = await inv.getAppStateSnapshot();
+  assert.ok(snapshot.presets.length >= 40);
+  for (const cat of snapshot.categories) {
+    assert.ok(HOUSEHOLD_PRESETS.some((p) => p.category === cat), `Missing presets for ${cat}`);
+  }
+
+  const bulk1 = await inv.bulkCreateProducts([HOUSEHOLD_PRESETS[0], HOUSEHOLD_PRESETS[1]]);
+  assert.equal(bulk1.addedCount, 2);
+  assert.equal(bulk1.state.summary.totalProducts, 2);
+
+  // Re-adding one existing + one new skips existing cleanly
+  const bulk2 = await inv.bulkCreateProducts([HOUSEHOLD_PRESETS[0], HOUSEHOLD_PRESETS[2]]);
+  assert.equal(bulk2.addedCount, 1);
+  assert.equal(bulk2.skippedCount, 1);
+  assert.equal(bulk2.state.summary.totalProducts, 3);
 });
 
 test('Public frontend JS/HTML/CSS integrity & zero-secret checks', () => {

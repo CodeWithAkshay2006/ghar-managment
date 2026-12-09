@@ -23,6 +23,15 @@ export default async function handler(req, res) {
       return res.status(200).json(result);
     }
 
+    if (body.action === 'interpretAudio') {
+      const result = await voiceService.interpretVoiceAudio(
+        body.audioBase64,
+        body.mimeType,
+        String(body.languageHint || 'hinglish')
+      );
+      return res.status(200).json(result);
+    }
+
     const transcript = String(body.transcript || '');
     const languageHint = String(body.languageHint || 'hinglish');
     const result = await voiceService.interpretVoiceCommand(transcript, languageHint);

@@ -386,7 +386,7 @@
 
       return topBar + searchAndFilters +
         '<main class="main-content">' +
-          '<div class="section-header-row"><h2 class="t-title-md">Categories</h2><button type="button" class="btn btn-text" id="invViewAllListBtn">Show all products</button></div>' +
+          '<div class="section-header-row"><h2 class="t-title-md">Categories</h2><div style="display:flex; gap:6px;"><button type="button" class="btn btn-text" id="invQuickPresetsBtn">Common Items</button><button type="button" class="btn btn-text" id="invViewAllListBtn">Show all</button></div></div>' +
           '<section class="grid-2" aria-label="Product categories">' + catCards + '</section>' +
         '</main>';
     }
@@ -394,6 +394,7 @@
     var products = getFilteredSortedProducts();
     var sortChips =
       '<div class="chip-row">' +
+        '<button type="button" class="chip" id="invQuickPresetsBtn2"><span class="material-symbols-outlined" style="font-size:18px;">playlist_add</span>Common Items</button>' +
         (store.selectedCategory === 'ALL'
           ? '<button type="button" class="chip" id="invBackToCatsBtn2"><span class="material-symbols-outlined" style="font-size:18px;">grid_view</span>Categories</button>'
           : '') +
@@ -728,6 +729,149 @@
     }
   }
 
+  function renderPresetChipsHtml(category) {
+    var esc = S.escapeHtml;
+    var presets = (store.state && store.state.presets) || [];
+    var existingNames = {};
+    getActiveProducts().forEach(function (p) { existingNames[p.name.toLowerCase()] = true; });
+
+    var list = presets.filter(function (pr) {
+      return (!category || category === 'ALL' || pr.category === category) && !existingNames[pr.name.toLowerCase()];
+    });
+    if (!list.length) return '';
+
+    return (
+      '<div class="field-group">' +
+        '<span class="field-label">Quick pick common item (English / Hinglish / हिंदी)</span>' +
+        '<div class="chip-row">' +
+          list.map(function (pr, idx) {
+            return '<button type="button" class="chip pf-preset-chip" data-name="' + esc(pr.name) + '" data-hi="' + esc(pr.hi) + '" data-cat="' + esc(pr.category) + '" data-unit="' + esc(pr.unit) + '" data-min="' + esc(pr.minimum_stock) + '" data-aliases="' + esc(pr.aliases) + '">' +
+              esc(pr.name) + ' · <span class="devanagari">' + esc(pr.hi) + '</span>' +
+            '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function openQuickPresetsModal(preselectCategory) {
+    var esc = S.escapeHtml;
+    var presets = (store.state && store.state.presets) || [];
+    var categories = ['ALL'].concat((store.state && store.state.categories) || []);
+    var activeCat = preselectCategory || 'ALL';
+    var searchVal = '';
+    var selectedMap = {};
+
+    var existingSet = {};
+    getActiveProducts().forEach(function (p) { existingSet[p.name.toLowerCase()] = true; });
+
+    function draw() {
+      var q = searchVal.trim().toLowerCase();
+      var filtered = presets.filter(function (pr) {
+        if (activeCat !== 'ALL' && pr.category !== activeCat) return false;
+        if (q) {
+          var hay = (pr.name + ' ' + pr.hi + ' ' + pr.aliases + ' ' + pr.category).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+
+      var selectedCount = Object.keys(selectedMap).filter(function (k) { return selectedMap[k]; }).length;
+
+      openSheet(
+        '<div class="drag-handle" aria-hidden="true"></div>' +
+        '<div class="section-header-row">' +
+          '<h2 id="sheetModalTitle" class="t-title-lg">Common Household Items</h2>' +
+          '<button type="button" class="btn-icon" id="qpCloseBtn" aria-label="Close"><span class="material-symbols-outlined">close</span></button>' +
+        '</div>' +
+        '<p class="t-label-md muted" style="margin:0;">Tap items in English, Hinglish, or हिंदी to add them to your home stock with smart voice aliases.</p>' +
+        '<div class="search-wrap">' +
+          '<span class="material-symbols-outlined search-icon" aria-hidden="true">search</span>' +
+          '<input id="qpSearchInput" type="search" class="search-input" placeholder="Search atta, doodh, आलू, surf..." value="' + esc(searchVal) + '">' +
+        '</div>' +
+        '<div class="chip-row">' +
+          categories.map(function (c) {
+            var label = c === 'ALL' ? 'All' : S.getCategoryMeta(c).shortLabel;
+            return '<button type="button" class="chip qp-cat-chip' + (activeCat === c ? ' active' : '') + '" data-cat="' + esc(c) + '">' + esc(label) + '</button>';
+          }).join('') +
+        '</div>' +
+        '<div class="list-card" style="max-height:42vh; overflow-y:auto; box-shadow:none; border:1px solid var(--outline-variant);">' +
+          (filtered.length
+            ? filtered.map(function (pr) {
+                var already = !!existingSet[pr.name.toLowerCase()];
+                var checked = !!selectedMap[pr.name];
+                return (
+                  '<button type="button" class="list-row list-row-btn qp-item-row" data-name="' + esc(pr.name) + '"' + (already ? ' disabled style="opacity:0.55;"' : '') + '>' +
+                    '<div style="display:flex; align-items:center; gap:10px; min-width:0;">' +
+                      '<span class="checkbox-circle' + (checked || already ? ' checked' : '') + '">' +
+                        (checked || already ? '<span class="material-symbols-outlined" style="font-size:16px;">check</span>' : '') +
+                      '</span>' +
+                      '<div style="min-width:0;">' +
+                        '<div class="t-body-semibold">' + esc(pr.name) + ' · <span class="devanagari">' + esc(pr.hi) + '</span></div>' +
+                        '<div class="t-label-md muted">' + esc(pr.category) + ' · ' + esc(pr.unit) + '</div>' +
+                      '</div>' +
+                    '</div>' +
+                    (already ? '<span class="pill pill-neutral">Added</span>' : '<span class="pill pill-ok">' + esc(pr.unit) + '</span>') +
+                  '</button>'
+                );
+              }).join('')
+            : '<div class="list-row"><span class="t-label-md muted">No matching items.</span></div>') +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<button type="button" class="btn btn-neutral" id="qpCancelBtn">Cancel</button>' +
+          '<button type="button" class="btn btn-primary" id="qpAddBtn"' + (selectedCount === 0 ? ' disabled' : '') + '>Add Selected (' + selectedCount + ')</button>' +
+        '</div>'
+      );
+
+      document.getElementById('qpCloseBtn').onclick = closeSheet;
+      document.getElementById('qpCancelBtn').onclick = closeSheet;
+      var sIn = document.getElementById('qpSearchInput');
+      if (sIn) {
+        sIn.oninput = function () {
+          var pos = sIn.selectionStart;
+          searchVal = sIn.value;
+          draw();
+          var nextIn = document.getElementById('qpSearchInput');
+          if (nextIn) { nextIn.focus(); try { nextIn.setSelectionRange(pos, pos); } catch (ignore) {} }
+        };
+      }
+      var catBtns = document.querySelectorAll('.qp-cat-chip');
+      for (var i = 0; i < catBtns.length; i++) {
+        catBtns[i].onclick = function () { activeCat = this.getAttribute('data-cat'); draw(); };
+      }
+      var rowBtns = document.querySelectorAll('.qp-item-row');
+      for (var r = 0; r < rowBtns.length; r++) {
+        rowBtns[r].onclick = function () {
+          var nm = this.getAttribute('data-name');
+          selectedMap[nm] = !selectedMap[nm];
+          draw();
+        };
+      }
+      var addBtn = document.getElementById('qpAddBtn');
+      if (addBtn) {
+        addBtn.onclick = function () {
+          var chosen = presets.filter(function (pr) { return !!selectedMap[pr.name]; }).map(function (pr) {
+            return {
+              name: pr.name,
+              category: pr.category,
+              unit: pr.unit,
+              aliases: pr.aliases,
+              minimum_stock: pr.minimum_stock,
+              quantity: 1
+            };
+          });
+          if (!chosen.length) return;
+          addBtn.disabled = true;
+          global.GharApi.bulkCreateProducts(chosen)
+            .then(function (res) { closeSheet(); applyStateResponse(res); })
+            .catch(function (err) { addBtn.disabled = false; handleError(err); });
+        };
+      }
+    }
+
+    draw();
+  }
+
   function openProductForm(productId, prefill) {
     var existing = productId ? findProduct(productId) : null;
     var data = existing || prefill || {};
@@ -735,8 +879,9 @@
     var categories = (store.state && store.state.categories) || [];
     var units = (store.state && store.state.units) || ['kg', 'g', 'litre', 'ml', 'packet', 'piece', 'dozen', 'bottle', 'pack', 'box'];
 
+    var selectedCat = data.category || (store.selectedCategory !== 'ALL' ? store.selectedCategory : categories[0]);
     var catOptions = categories.map(function (c) {
-      var sel = (data.category || (store.selectedCategory !== 'ALL' ? store.selectedCategory : categories[0])) === c ? ' selected' : '';
+      var sel = selectedCat === c ? ' selected' : '';
       return '<option value="' + esc(c) + '"' + sel + '>' + esc(c) + '</option>';
     }).join('');
     var unitOptions = units.map(function (u) {
@@ -748,7 +893,8 @@
       '<div class="drag-handle" aria-hidden="true"></div>' +
       '<div class="section-header-row"><h2 id="sheetModalTitle" class="t-title-lg">' + (existing ? 'Edit Product' : 'Add New Product') + '</h2><button type="button" class="btn-icon" id="pfCloseBtn" aria-label="Close"><span class="material-symbols-outlined">close</span></button></div>' +
       '<form id="productForm" style="display:flex; flex-direction:column; gap:12px;">' +
-        '<div class="field-group"><label class="field-label" for="pfName">Product Name</label><input id="pfName" class="field-input" placeholder="e.g. Atta (Aashirvaad)" value="' + esc(data.name || '') + '" required></div>' +
+        (!existing ? '<div id="pfPresetContainer">' + renderPresetChipsHtml(selectedCat) + '</div>' : '') +
+        '<div class="field-group"><label class="field-label" for="pfName">Product Name (English / Hinglish / हिंदी)</label><input id="pfName" class="field-input devanagari" placeholder="e.g. Atta (आटा) or Doodh" value="' + esc(data.name || '') + '" required></div>' +
         '<div class="grid-2"><div class="field-group"><label class="field-label" for="pfCategory">Category</label><select id="pfCategory" class="field-select">' + catOptions + '</select></div><div class="field-group"><label class="field-label" for="pfUnit">Unit</label><select id="pfUnit" class="field-select">' + unitOptions + '</select></div></div>' +
         '<div class="field-group"><label class="field-label" for="pfAliases">Aliases (Hindi / Hinglish / Brands, comma-separated)</label><input id="pfAliases" class="field-input devanagari" placeholder="e.g. aata, wheat flour, आटा" value="' + esc(data.aliases || '') + '"></div>' +
         '<div class="grid-2"><div class="field-group"><label class="field-label" for="pfMin">Minimum Stock</label><input id="pfMin" type="number" step="0.01" min="0" class="field-input tabular-nums" value="' + esc(data.minimum_stock !== undefined ? data.minimum_stock : 1) + '" required></div>' +
@@ -758,6 +904,34 @@
         '<div class="grid-2" style="margin-top:6px;"><button type="button" class="btn btn-neutral" id="pfCancelBtn">Cancel</button><button type="submit" class="btn btn-primary" id="pfSaveBtn">' + (existing ? 'Save Changes' : 'Add Product') + '</button></div>' +
       '</form>'
     );
+
+    function wirePresetChips() {
+      var chips = document.querySelectorAll('.pf-preset-chip');
+      for (var i = 0; i < chips.length; i++) {
+        chips[i].onclick = function () {
+          document.getElementById('pfName').value = this.getAttribute('data-name') || '';
+          document.getElementById('pfCategory').value = this.getAttribute('data-cat') || selectedCat;
+          document.getElementById('pfUnit').value = this.getAttribute('data-unit') || 'packet';
+          document.getElementById('pfAliases').value = this.getAttribute('data-aliases') || '';
+          document.getElementById('pfMin').value = this.getAttribute('data-min') || '1';
+          var qtyEl = document.getElementById('pfQty');
+          if (qtyEl) qtyEl.focus();
+        };
+      }
+    }
+
+    wirePresetChips();
+
+    var pfCatEl = document.getElementById('pfCategory');
+    if (pfCatEl && !existing) {
+      pfCatEl.onchange = function () {
+        var box = document.getElementById('pfPresetContainer');
+        if (box) {
+          box.innerHTML = renderPresetChipsHtml(pfCatEl.value);
+          wirePresetChips();
+        }
+      };
+    }
 
     document.getElementById('pfCloseBtn').onclick = closeSheet;
     document.getElementById('pfCancelBtn').onclick = closeSheet;
@@ -982,6 +1156,8 @@
         catCards[c].onclick = function () { store.selectedCategory = this.getAttribute('data-category'); store.inventoryMode = 'list'; render(); };
       }
       bindClick('invViewAllListBtn', function () { store.inventoryMode = 'list'; store.selectedCategory = 'ALL'; render(); });
+      bindClick('invQuickPresetsBtn', function () { openQuickPresetsModal(store.selectedCategory); });
+      bindClick('invQuickPresetsBtn2', function () { openQuickPresetsModal(store.selectedCategory); });
       var backCats = function () { store.selectedCategory = 'ALL'; store.inventoryMode = 'categories'; store.inventoryFilter = 'all'; store.inventorySearch = ''; render(); };
       bindClick('invBackToCatsBtn', backCats);
       bindClick('invBackToCatsBtn2', backCats);

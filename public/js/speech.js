@@ -1,6 +1,9 @@
 /**
- * public/js/speech.js — Battle-tested Web Speech Recognition + Speech Synthesis Engine
- * Adapted cleanly from voice-based-inventory-management-system/src/lib/speech.js & synthSpeech.js
+ * public/js/speech.js — Universal Cross-Browser Voice Engine
+ * Supports:
+ * 1) Live Web SpeechRecognition (Chrome, Edge, Safari)
+ * 2) Universal MediaRecorder audio capture -> Gemini Audio API (Firefox, Brave, Opera, Android, Desktop)
+ * 3) SpeechSynthesis spoken confirmations
  */
 (function (global) {
   'use strict';
@@ -13,6 +16,11 @@
 
   function isSpeechRecognitionSupported() {
     return typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  }
+
+  function isAudioRecorderSupported() {
+    return typeof window !== 'undefined' &&
+      !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   }
 
   function isSpeechSynthesisSupported() {
@@ -42,20 +50,182 @@
   function getFriendlySpeechErrorMessage(errCode) {
     switch (errCode) {
       case 'mic_denied':
-        return 'Microphone permission denied. Tap the lock icon in Chrome to allow microphone, or type below.';
+        return 'Microphone permission denied. Allow mic in your browser address bar, or type below.';
       case 'no_speech':
         return 'Did not hear anything. Tap the mic and speak clearly.';
       case 'no_mic':
         return 'No microphone detected on this device. Please type your command below.';
       case 'network':
-        return 'Speech recognition needs an active internet connection.';
+        return 'Live speech service unavailable — switching to Universal Mic or type below.';
       case 'lang_unsupported':
         return 'This speech language is not supported here. Try switching to English or Hinglish.';
       case 'unsupported':
-        return 'Voice recognition is not supported in this browser (use Chrome on Android/Desktop), or type below.';
+        return 'Browser mic is unavailable here. Please type your command below.';
       default:
         return 'Could not hear clearly. Tap mic to try again or type below.';
     }
+  }
+
+  function pickRecorderMimeType() {
+    if (typeof window === 'undefined' || !window.MediaRecorder || typeof window.MediaRecorder.isTypeSupported !== 'function') {
+      return '';
+    }
+    var candidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/ogg;codecs=opus',
+      'audio/ogg',
+      'audio/mp4'
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      if (window.MediaRecorder.isTypeSupported(candidates[i])) {
+        return candidates[i];
+      }
+    }
+    return '';
+  }
+
+  /**
+   * Universal cross-browser MediaRecorder capture (works on Firefox, Safari, Chrome, Brave, Edge).
+   */
+  function createAudioRecorder(opts) {
+    var options = opts || {};
+    var onStateChange = options.onStateChange || function () {};
+    var onAudioReady = options.onAudioReady || function () {};
+    var onError = options.onError || function () {};
+    var onTick = options.onTick || function () {};
+
+    var stream = null;
+    var recorder = null;
+    var chunks = [];
+    var stopped = false;
+    var aborted = false;
+    var tickTimer = null;
+    var autoStopTimer = null;
+    var elapsedSec = 0;
+
+    function releaseMedia() {
+      if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+      if (autoStopTimer) { clearTimeout(autoStopTimer); autoStopTimer = null; }
+      if (stream) {
+        try {
+          var tracks = stream.getTracks();
+          for (var i = 0; i < tracks.length; i++) tracks[i].stop();
+        } catch (ignore) {}
+        stream = null;
+      }
+    }
+
+    return {
+      start: function () {
+        if (!isAudioRecorderSupported()) {
+          onError('unsupported');
+          return;
+        }
+        aborted = false;
+        stopped = false;
+        chunks = [];
+        elapsedSec = 0;
+
+        navigator.mediaDevices.getUserMedia({ audio: true })
+          .then(function (mediaStream) {
+            if (aborted) {
+              mediaStream.getTracks().forEach(function (t) { t.stop(); });
+              return;
+            }
+            stream = mediaStream;
+            var mime = pickRecorderMimeType();
+            var recOpts = {};
+            if (mime) recOpts.mimeType = mime;
+            try { recOpts.audioBitsPerSecond = 32000; } catch (ignore) {}
+
+            try {
+              recorder = new window.MediaRecorder(stream, recOpts);
+            } catch (e) {
+              recorder = new window.MediaRecorder(stream);
+            }
+
+            recorder.ondataavailable = function (ev) {
+              if (ev && ev.data && ev.data.size > 0) chunks.push(ev.data);
+            };
+
+            recorder.onerror = function () {
+              releaseMedia();
+              onError('unknown');
+              onStateChange('error');
+            };
+
+            recorder.onstop = function () {
+              var recordedMime = (recorder && recorder.mimeType) || mime || 'audio/webm';
+              releaseMedia();
+              if (aborted || !chunks.length) {
+                onStateChange('idle');
+                return;
+              }
+              var blob = new Blob(chunks, { type: recordedMime });
+              if (blob.size < 400) {
+                onError('no_speech');
+                onStateChange('error');
+                return;
+              }
+              var reader = new FileReader();
+              reader.onload = function () {
+                onAudioReady({ dataUrl: String(reader.result || ''), mimeType: recordedMime });
+              };
+              reader.onerror = function () {
+                onError('unknown');
+                onStateChange('error');
+              };
+              reader.readAsDataURL(blob);
+            };
+
+            recorder.start(250);
+            onStateChange('listening');
+            onTick(0);
+            tickTimer = setInterval(function () {
+              elapsedSec += 1;
+              onTick(elapsedSec);
+            }, 1000);
+
+            autoStopTimer = setTimeout(function () {
+              if (recorder && recorder.state === 'recording' && !stopped) {
+                stopped = true;
+                try { recorder.stop(); } catch (ignore) {}
+              }
+            }, 15000);
+          })
+          .catch(function (err) {
+            releaseMedia();
+            var name = err && err.name ? err.name : '';
+            if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+              onError('mic_denied');
+            } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+              onError('no_mic');
+            } else {
+              onError('unknown');
+            }
+            onStateChange('error');
+          });
+      },
+      stop: function () {
+        if (stopped) return;
+        stopped = true;
+        if (recorder && recorder.state === 'recording') {
+          try { recorder.stop(); } catch (ignore) { releaseMedia(); }
+        } else {
+          releaseMedia();
+          onStateChange('idle');
+        }
+      },
+      abort: function () {
+        aborted = true;
+        stopped = true;
+        if (recorder && recorder.state === 'recording') {
+          try { recorder.stop(); } catch (ignore) {}
+        }
+        releaseMedia();
+      }
+    };
   }
 
   function createRecognizer(opts) {
@@ -146,19 +316,14 @@
         }
       }
 
-      if (interimTranscript) {
-        onInterim(interimTranscript);
-      }
-      if (finalResultData) {
-        onFinal(finalResultData);
-      }
+      if (interimTranscript) onInterim(interimTranscript);
+      if (finalResultData) onFinal(finalResultData);
     };
 
     return {
       start: function () {
         if (isStarted) return;
         clearSilenceTimer();
-        // 10s watchdog matching voice-based-inventory-management-system
         silenceTimer = setTimeout(function () {
           try { recognition.stop(); } catch (ignore) {}
           onError('no_speech');
@@ -216,10 +381,12 @@
   global.GharSpeech = {
     SUPPORTED_LANGS: SUPPORTED_LANGS,
     isSpeechRecognitionSupported: isSpeechRecognitionSupported,
+    isAudioRecorderSupported: isAudioRecorderSupported,
     isSpeechSynthesisSupported: isSpeechSynthesisSupported,
     mapSpeechError: mapSpeechError,
     getFriendlySpeechErrorMessage: getFriendlySpeechErrorMessage,
     createRecognizer: createRecognizer,
+    createAudioRecorder: createAudioRecorder,
     speak: speak,
     cancelSpeech: cancelSpeech
   };

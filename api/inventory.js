@@ -44,6 +44,9 @@ export default async function handler(req, res) {
       case 'createProduct':
         result = await service.createProduct(payload);
         break;
+      case 'bulkCreateProducts':
+        result = await service.bulkCreateProducts(payload.items);
+        break;
       case 'updateProduct':
         result = await service.updateProduct(payload);
         break;

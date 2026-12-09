@@ -6,11 +6,13 @@
     listening: false,
     processing: false,
     confirming: false,
-    language: 'hinglish', // 'hinglish' | 'hindi' | 'english'
+    // 'speech' (Chrome/Edge live) | 'audio' (Universal MediaRecorder for Firefox/Safari/all browsers)
+    captureMode: global.GharSpeech.isSpeechRecognitionSupported() ? 'speech' : 'audio',
+    language: 'hinglish',
     transcript: '',
-    interimText: '',
     alternatives: [],
-    recognizer: null,
+    activeSession: null,
+    elapsedSec: 0,
     statusNote: '',
     isErrorNote: false,
     responseCard: null,
@@ -33,31 +35,114 @@
     var idx = order.indexOf(voiceState.language);
     voiceState.language = order[(idx + 1) % order.length];
     if (voiceState.listening) {
-      stopListening();
+      stopListening(true);
       startListening();
     } else {
       renderVoiceModal();
     }
   }
 
-  function stopListening() {
-    if (voiceState.recognizer) {
-      voiceState.recognizer.abort();
-      voiceState.recognizer = null;
+  function stopListening(abortOnly) {
+    if (voiceState.activeSession) {
+      if (abortOnly && voiceState.activeSession.abort) {
+        voiceState.activeSession.abort();
+      } else if (voiceState.activeSession.stop) {
+        voiceState.activeSession.stop();
+      }
+      if (abortOnly) voiceState.activeSession = null;
     }
     voiceState.listening = false;
-    voiceState.interimText = '';
   }
 
-  function startListening() {
-    if (!global.GharSpeech.isSpeechRecognitionSupported()) {
+  function startAudioRecording() {
+    if (!global.GharSpeech.isAudioRecorderSupported()) {
       voiceState.isErrorNote = true;
       voiceState.statusNote = global.GharSpeech.getFriendlySpeechErrorMessage('unsupported');
       renderVoiceModal();
       return;
     }
 
-    stopListening();
+    stopListening(true);
+    voiceState.captureMode = 'audio';
+    voiceState.isErrorNote = false;
+    voiceState.alternatives = [];
+    voiceState.responseCard = null;
+    voiceState.elapsedSec = 0;
+    voiceState.statusNote = 'Allow microphone if prompted...';
+    renderVoiceModal();
+
+    var recorder = global.GharSpeech.createAudioRecorder({
+      onStateChange: function (st) {
+        if (st === 'listening') {
+          voiceState.listening = true;
+          voiceState.isErrorNote = false;
+          voiceState.statusNote = 'Recording... Speak clearly, then tap Stop (0:00).';
+          renderVoiceModal();
+        } else if (st === 'idle' && voiceState.listening) {
+          voiceState.listening = false;
+          renderVoiceModal();
+        }
+      },
+      onTick: function (sec) {
+        voiceState.elapsedSec = sec;
+        var noteEl = document.getElementById('voiceStatusNote');
+        if (noteEl && voiceState.listening) {
+          noteEl.textContent = 'Recording... Tap Stop when done (0:' + (sec < 10 ? '0' : '') + sec + ')';
+        }
+      },
+      onAudioReady: function (audioObj) {
+        voiceState.listening = false;
+        voiceState.activeSession = null;
+        voiceState.processing = true;
+        voiceState.isErrorNote = false;
+        voiceState.statusNote = 'Listening to your voice with Gemini...';
+        renderVoiceModal();
+
+        global.GharApi.interpretVoiceAudio(audioObj.dataUrl, audioObj.mimeType, voiceState.language)
+          .then(function (res) {
+            voiceState.processing = false;
+            if (res && res.transcript) {
+              voiceState.transcript = res.transcript;
+            }
+            voiceState.statusNote = 'Heard your command. Edit text if needed or confirm below.';
+            voiceState.responseCard = res;
+            if (res && res.type === 'ANSWER' && !global.GharState.store.voiceMuted) {
+              global.GharSpeech.speak(res.answer || res.title, voiceState.language);
+            }
+            renderVoiceModal();
+          })
+          .catch(function (err) {
+            voiceState.processing = false;
+            voiceState.isErrorNote = true;
+            voiceState.statusNote = 'Could not process audio. Try again or type below.';
+            voiceState.responseCard = {
+              type: 'ERROR',
+              message: err.message || "Couldn't understand audio clip. Please try again."
+            };
+            renderVoiceModal();
+          });
+      },
+      onError: function (errCode) {
+        voiceState.listening = false;
+        voiceState.activeSession = null;
+        voiceState.isErrorNote = true;
+        voiceState.statusNote = global.GharSpeech.getFriendlySpeechErrorMessage(errCode);
+        renderVoiceModal();
+      }
+    });
+
+    voiceState.activeSession = recorder;
+    recorder.start();
+  }
+
+  function startSpeechRecognition() {
+    if (!global.GharSpeech.isSpeechRecognitionSupported()) {
+      startAudioRecording();
+      return;
+    }
+
+    stopListening(true);
+    voiceState.captureMode = 'speech';
     voiceState.isErrorNote = false;
     voiceState.alternatives = [];
     voiceState.responseCard = null;
@@ -66,14 +151,13 @@
     var rec = global.GharSpeech.createRecognizer({
       lang: getLangLocale(voiceState.language),
       onInterim: function (text) {
-        voiceState.interimText = text;
         voiceState.transcript = text;
         var inputEl = document.getElementById('voiceTranscriptInput');
         if (inputEl) inputEl.value = text;
       },
       onFinal: function (resultData) {
         voiceState.listening = false;
-        voiceState.interimText = '';
+        voiceState.activeSession = null;
         voiceState.transcript = String(resultData.transcript || '').trim();
         voiceState.alternatives = (resultData.alternatives || [])
           .map(function (a) { return String(a.transcript || '').trim(); })
@@ -86,7 +170,13 @@
       },
       onError: function (errCode) {
         voiceState.listening = false;
-        voiceState.interimText = '';
+        voiceState.activeSession = null;
+        // Seamless automatic fallback to Universal Audio Mic when live browser speech service fails (e.g. Firefox/Brave/network)
+        if ((errCode === 'network' || errCode === 'unsupported' || errCode === 'lang_unsupported') &&
+            global.GharSpeech.isAudioRecorderSupported()) {
+          startAudioRecording();
+          return;
+        }
         voiceState.isErrorNote = true;
         voiceState.statusNote = global.GharSpeech.getFriendlySpeechErrorMessage(errCode);
         renderVoiceModal();
@@ -107,8 +197,20 @@
       }
     });
 
-    voiceState.recognizer = rec;
+    voiceState.activeSession = rec;
     rec.start();
+  }
+
+  function startListening() {
+    if (voiceState.captureMode === 'speech' && global.GharSpeech.isSpeechRecognitionSupported()) {
+      startSpeechRecognition();
+    } else if (global.GharSpeech.isAudioRecorderSupported()) {
+      startAudioRecording();
+    } else {
+      voiceState.isErrorNote = true;
+      voiceState.statusNote = global.GharSpeech.getFriendlySpeechErrorMessage('unsupported');
+      renderVoiceModal();
+    }
   }
 
   function openVoiceModal(mode) {
@@ -119,26 +221,26 @@
     global.GharSpeech.cancelSpeech();
     voiceState.open = true;
     voiceState.language = defaultLang;
+    voiceState.captureMode = global.GharSpeech.isSpeechRecognitionSupported() ? 'speech' : 'audio';
     voiceState.transcript = '';
-    voiceState.interimText = '';
     voiceState.alternatives = [];
     voiceState.responseCard = null;
     voiceState.processing = false;
     voiceState.confirming = false;
     voiceState.selectedMatchMap = {};
     voiceState.isErrorNote = false;
+
+    var anyMicSupported = global.GharSpeech.isSpeechRecognitionSupported() || global.GharSpeech.isAudioRecorderSupported();
     voiceState.statusNote = mode === 'type'
       ? 'Type your command in Hindi, English, or Hinglish.'
-      : (global.GharSpeech.isSpeechRecognitionSupported()
-          ? 'Tap mic or speak now.'
-          : global.GharSpeech.getFriendlySpeechErrorMessage('unsupported'));
+      : (anyMicSupported ? 'Tap mic or speak now.' : global.GharSpeech.getFriendlySpeechErrorMessage('unsupported'));
 
     var backdrop = document.getElementById('voiceModalBackdrop');
     if (backdrop) backdrop.classList.remove('hidden');
 
     renderVoiceModal();
 
-    if (mode === 'voice' && global.GharSpeech.isSpeechRecognitionSupported()) {
+    if (mode === 'voice' && anyMicSupported) {
       startListening();
     } else {
       setTimeout(function () {
@@ -149,7 +251,7 @@
   }
 
   function closeVoiceModal() {
-    stopListening();
+    stopListening(true);
     global.GharSpeech.cancelSpeech();
     voiceState.open = false;
     var backdrop = document.getElementById('voiceModalBackdrop');
@@ -157,7 +259,7 @@
   }
 
   function submitTranscript() {
-    stopListening();
+    stopListening(true);
     var inputEl = document.getElementById('voiceTranscriptInput');
     if (inputEl) voiceState.transcript = inputEl.value.trim();
 
@@ -308,29 +410,20 @@
       if (isShopping) {
         return (
           '<div class="list-row">' +
-            '<div>' +
-              '<div class="t-body-semibold">' + esc(item.product_name) + '</div>' +
-              '<div class="t-label-md muted tabular-nums">' + esc(fmt(item.quantity, item.unit)) + '</div>' +
-            '</div>' +
+            '<div><div class="t-body-semibold">' + esc(item.product_name) + '</div><div class="t-label-md muted tabular-nums">' + esc(fmt(item.quantity, item.unit)) + '</div></div>' +
             '<span class="pill pill-info">' + (card.intent === 'REMOVE_SHOPPING_ITEM' ? 'Remove' : 'Shopping') + '</span>' +
           '</div>'
         );
       }
-
       return (
         '<div class="list-row">' +
           '<div style="min-width:0;">' +
             '<div class="t-body-semibold">' + esc(item.product_name) + '</div>' +
-            '<div class="t-label-md muted tabular-nums">' +
-              esc(fmt(item.before_quantity, item.unit)) + ' &rarr; <strong>' + esc(fmt(item.after_quantity, item.unit)) + '</strong>' +
-            '</div>' +
-            (item.exceeds_stock
-              ? '<div class="t-label-sm text-warn" style="margin-top:4px;">Requested ' + esc(fmt(item.quantity, item.unit)) + ' exceeds stock — will set to 0</div>'
-              : '') +
+            '<div class="t-label-md muted tabular-nums">' + esc(fmt(item.before_quantity, item.unit)) + ' &rarr; <strong>' + esc(fmt(item.after_quantity, item.unit)) + '</strong></div>' +
+            (item.exceeds_stock ? '<div class="t-label-sm text-warn" style="margin-top:4px;">Requested ' + esc(fmt(item.quantity, item.unit)) + ' exceeds stock — will set to 0</div>' : '') +
           '</div>' +
           '<span class="pill ' + (card.intent === 'CONSUME_STOCK' ? 'pill-warn' : 'pill-ok') + '">' +
-            (card.intent === 'ADD_STOCK' ? '+' : (card.intent === 'CONSUME_STOCK' ? '-' : '=')) +
-            esc(fmt(item.quantity, '')) +
+            (card.intent === 'ADD_STOCK' ? '+' : (card.intent === 'CONSUME_STOCK' ? '-' : '=')) + esc(fmt(item.quantity, '')) +
           '</span>' +
         '</div>'
       );
@@ -338,13 +431,8 @@
 
     return (
       '<div class="card" style="background: var(--background); box-shadow:none; border:1px solid var(--outline-variant);">' +
-        '<div class="section-header-row" style="margin-bottom:8px;">' +
-          '<span class="t-title-md">' + esc(card.summaryTitle || 'Confirm Action') + '</span>' +
-          '<span class="pill pill-ok">Ready</span>' +
-        '</div>' +
-        (hasExceedWarning
-          ? '<p class="t-label-md text-warn" style="margin:0 0 8px;">Warning: Consumption exceeds current stock. Confirming sets stock to 0 (never negative).</p>'
-          : '') +
+        '<div class="section-header-row" style="margin-bottom:8px;"><span class="t-title-md">' + esc(card.summaryTitle || 'Confirm Action') + '</span><span class="pill pill-ok">Ready</span></div>' +
+        (hasExceedWarning ? '<p class="t-label-md text-warn" style="margin:0 0 8px;">Warning: Consumption exceeds current stock. Confirming sets stock to 0 (never negative).</p>' : '') +
         '<div class="list-card" style="box-shadow:none;">' + rowsHtml + '</div>' +
         '<div class="grid-2" style="margin-top:14px;">' +
           '<button type="button" class="btn btn-neutral" id="voiceCancelConfirmBtn"' + (voiceState.confirming ? ' disabled' : '') + '>Cancel</button>' +
@@ -378,42 +466,25 @@
       var chosenId = voiceState.selectedMatchMap[idx] || cl.product_id || '';
       var optionTags = '<option value="">-- Choose existing product --</option>' + options.map(function (opt) {
         var selected = opt.product_id === chosenId ? ' selected' : '';
-        return '<option value="' + esc(opt.product_id) + '"' + selected + '>' +
-          esc(opt.name) + ' (' + esc(opt.quantity + ' ' + opt.unit) + ')' +
-          '</option>';
+        return '<option value="' + esc(opt.product_id) + '"' + selected + '>' + esc(opt.name) + ' (' + esc(opt.quantity + ' ' + opt.unit) + ')</option>';
       }).join('');
-
       var qtyVal = cl.quantity !== null && cl.quantity !== undefined ? cl.quantity : '';
 
       return (
         '<div class="card" style="background: var(--background); box-shadow:none; border:1px solid var(--outline-variant); display:flex; flex-direction:column; gap:10px;">' +
           '<div class="t-body-semibold">' + esc(cl.message) + '</div>' +
           (cl.reason !== 'MISSING_QUANTITY'
-            ? ('<div class="field-group">' +
-                '<label class="field-label" for="clarifySelect_' + idx + '">Match existing product</label>' +
-                '<select id="clarifySelect_' + idx + '" class="field-select">' + optionTags + '</select>' +
-              '</div>')
+            ? '<div class="field-group"><label class="field-label" for="clarifySelect_' + idx + '">Match existing product</label><select id="clarifySelect_' + idx + '" class="field-select">' + optionTags + '</select></div>'
             : '') +
-          '<div class="field-group">' +
-            '<label class="field-label" for="clarifyQty_' + idx + '">Quantity' + (cl.unit ? ' (' + esc(cl.unit) + ')' : '') + '</label>' +
-            '<input id="clarifyQty_' + idx + '" type="number" step="0.01" min="0" class="field-input tabular-nums" value="' + esc(qtyVal) + '" placeholder="Enter quantity">' +
-          '</div>' +
+          '<div class="field-group"><label class="field-label" for="clarifyQty_' + idx + '">Quantity' + (cl.unit ? ' (' + esc(cl.unit) + ')' : '') + '</label><input id="clarifyQty_' + idx + '" type="number" step="0.01" min="0" class="field-input tabular-nums" value="' + esc(qtyVal) + '" placeholder="Enter quantity"></div>' +
           (cl.reason === 'UNKNOWN_PRODUCT'
-            ? '<button type="button" class="btn btn-secondary voice-create-product-btn" data-name="' + esc(cl.spoken_name) + '" data-qty="' + esc(cl.quantity || 1) + '" data-unit="' + esc(cl.unit || 'packet') + '">' +
-                '<span class="material-symbols-outlined" style="font-size:20px;">add_circle</span>' +
-                'Create "' + esc(cl.spoken_name) + '" as new product' +
-              '</button>'
+            ? '<button type="button" class="btn btn-secondary voice-create-product-btn" data-name="' + esc(cl.spoken_name) + '" data-qty="' + esc(cl.quantity || 1) + '" data-unit="' + esc(cl.unit || 'packet') + '"><span class="material-symbols-outlined" style="font-size:20px;">add_circle</span>Create "' + esc(cl.spoken_name) + '" as new product</button>'
             : '') +
         '</div>'
       );
     }).join('');
 
-    return (
-      '<div style="display:flex; flex-direction:column; gap:10px;">' +
-        blocks +
-        '<button type="button" class="btn btn-primary" id="voiceApplyClarifyBtn">Review &amp; Confirm</button>' +
-      '</div>'
-    );
+    return '<div style="display:flex; flex-direction:column; gap:10px;">' + blocks + '<button type="button" class="btn btn-primary" id="voiceApplyClarifyBtn">Review &amp; Confirm</button></div>';
   }
 
   function renderAnswerSection(card) {
@@ -425,10 +496,7 @@
 
     return (
       '<div class="card" style="background: var(--primary-container); color: var(--on-primary-container); box-shadow:none;">' +
-        '<div class="section-header-row" style="margin-bottom:6px;">' +
-          '<span class="t-title-md">' + esc(card.title || 'Household Answer') + '</span>' +
-          '<span class="pill pill-ok">Read-only</span>' +
-        '</div>' +
+        '<div class="section-header-row" style="margin-bottom:6px;"><span class="t-title-md">' + esc(card.title || 'Household Answer') + '</span><span class="pill pill-ok">Read-only</span></div>' +
         body +
       '</div>'
     );
@@ -440,29 +508,23 @@
 
     var esc = global.GharState.escapeHtml;
     var muted = global.GharState.store.voiceMuted;
+    var bothModes = global.GharSpeech.isSpeechRecognitionSupported() && global.GharSpeech.isAudioRecorderSupported();
 
     var cardHtml = '';
     if (voiceState.responseCard) {
-      if (voiceState.responseCard.type === 'CONFIRMATION') {
-        cardHtml = renderConfirmationSection(voiceState.responseCard);
-      } else if (voiceState.responseCard.type === 'CLARIFICATION') {
-        cardHtml = renderClarificationSection(voiceState.responseCard);
-      } else if (voiceState.responseCard.type === 'ANSWER') {
-        cardHtml = renderAnswerSection(voiceState.responseCard);
-      } else if (voiceState.responseCard.type === 'ERROR') {
-        cardHtml = '<div class="card" style="background: var(--error-container); color: var(--on-error-container); box-shadow:none;">' +
-          esc(voiceState.responseCard.message) + '</div>';
+      if (voiceState.responseCard.type === 'CONFIRMATION') cardHtml = renderConfirmationSection(voiceState.responseCard);
+      else if (voiceState.responseCard.type === 'CLARIFICATION') cardHtml = renderClarificationSection(voiceState.responseCard);
+      else if (voiceState.responseCard.type === 'ANSWER') cardHtml = renderAnswerSection(voiceState.responseCard);
+      else if (voiceState.responseCard.type === 'ERROR') {
+        cardHtml = '<div class="card" style="background: var(--error-container); color: var(--on-error-container); box-shadow:none;">' + esc(voiceState.responseCard.message) + '</div>';
       }
     }
 
     var altsHtml = '';
     if (voiceState.alternatives.length > 1 && !voiceState.responseCard && !voiceState.processing) {
-      altsHtml =
-        '<div class="chip-row">' +
-          voiceState.alternatives.map(function (alt) {
-            return '<button type="button" class="chip voice-example-chip" data-example="' + esc(alt) + '">' + esc(alt) + '</button>';
-          }).join('') +
-        '</div>';
+      altsHtml = '<div class="chip-row">' + voiceState.alternatives.map(function (alt) {
+        return '<button type="button" class="chip voice-example-chip" data-example="' + esc(alt) + '">' + esc(alt) + '</button>';
+      }).join('') + '</div>';
     }
 
     var examplesHtml = '';
@@ -473,12 +535,9 @@
         'Ghar mein kitna doodh bacha hai?',
         'Surf Excel shopping list mein daal do'
       ];
-      examplesHtml =
-        '<div class="chip-row">' +
-          quickSamples.map(function (ex) {
-            return '<button type="button" class="chip voice-example-chip" data-example="' + esc(ex) + '">' + esc(ex) + '</button>';
-          }).join('') +
-        '</div>';
+      examplesHtml = '<div class="chip-row">' + quickSamples.map(function (ex) {
+        return '<button type="button" class="chip voice-example-chip" data-example="' + esc(ex) + '">' + esc(ex) + '</button>';
+      }).join('') + '</div>';
     }
 
     container.innerHTML =
@@ -486,16 +545,14 @@
       '<div class="section-header-row">' +
         '<h2 id="voiceSheetTitle" class="t-title-lg">Voice &amp; Text Assistant</h2>' +
         '<div style="display:flex; align-items:center; gap:6px;">' +
-          '<button type="button" id="voiceMuteToggleBtn" class="btn-icon" aria-label="' + (muted ? 'Unmute voice replies' : 'Mute voice replies') + '" title="' + (muted ? 'Unmute voice replies' : 'Mute voice replies') + '">' +
+          '<button type="button" id="voiceMuteToggleBtn" class="btn-icon" aria-label="' + (muted ? 'Unmute voice replies' : 'Mute voice replies') + '">' +
             '<span class="material-symbols-outlined" style="font-size:20px;">' + (muted ? 'volume_off' : 'volume_up') + '</span>' +
           '</button>' +
           '<button type="button" id="voiceLangCycleBtn" class="chip" style="box-shadow:none; background:var(--surface-variant); color:var(--on-surface);">' +
             '<span>' + esc(getLangLabel(voiceState.language)) + '</span>' +
             '<span class="material-symbols-outlined" style="font-size:18px;">expand_more</span>' +
           '</button>' +
-          '<button type="button" id="voiceCloseBtn" class="btn-icon" aria-label="Close assistant">' +
-            '<span class="material-symbols-outlined" style="font-size:22px;">close</span>' +
-          '</button>' +
+          '<button type="button" id="voiceCloseBtn" class="btn-icon" aria-label="Close assistant"><span class="material-symbols-outlined" style="font-size:22px;">close</span></button>' +
         '</div>' +
       '</div>' +
 
@@ -509,7 +566,14 @@
             '<span class="material-symbols-outlined" style="font-size:40px;">' + (voiceState.listening ? 'stop' : 'mic') + '</span>' +
           '</button>' +
         '</div>' +
-        '<div class="t-label-md ' + (voiceState.isErrorNote ? 'text-error' : 'muted') + '" style="text-align:center;">' + esc(voiceState.statusNote) + '</div>' +
+        '<div id="voiceStatusNote" class="t-label-md ' + (voiceState.isErrorNote ? 'text-error' : 'muted') + '" style="text-align:center;">' + esc(voiceState.statusNote) + '</div>' +
+        (bothModes
+          ? '<button type="button" id="voiceSwitchModeBtn" class="chip" style="box-shadow:none; background:var(--surface-variant); color:var(--on-surface-variant);">' +
+              (voiceState.captureMode === 'speech' ? 'Switch to Universal Audio Mic (Firefox/All)' : 'Switch to Live Browser Speech') +
+            '</button>'
+          : (!global.GharSpeech.isSpeechRecognitionSupported() && global.GharSpeech.isAudioRecorderSupported()
+              ? '<span class="pill pill-ok">Universal Browser Mic Active</span>'
+              : '')) +
       '</div>' +
 
       '<div class="field-group">' +
@@ -522,9 +586,7 @@
       cardHtml +
 
       '<div class="grid-2">' +
-        '<button type="button" id="voiceStopOrClearBtn" class="btn btn-neutral">' +
-          (voiceState.listening ? 'Stop Mic' : 'Clear') +
-        '</button>' +
+        '<button type="button" id="voiceStopOrClearBtn" class="btn btn-neutral">' + (voiceState.listening ? 'Stop Mic' : 'Clear') + '</button>' +
         '<button type="button" id="voiceSendBtn" class="btn btn-primary"' + (voiceState.processing ? ' disabled' : '') + '>' +
           (voiceState.processing ? '<span class="spinner"></span> Checking...' : 'Send') +
         '</button>' +
@@ -549,13 +611,24 @@
     var langBtn = document.getElementById('voiceLangCycleBtn');
     if (langBtn) langBtn.onclick = cycleLanguage;
 
+    var switchModeBtn = document.getElementById('voiceSwitchModeBtn');
+    if (switchModeBtn) {
+      switchModeBtn.onclick = function () {
+        stopListening(true);
+        voiceState.captureMode = voiceState.captureMode === 'speech' ? 'audio' : 'speech';
+        startListening();
+      };
+    }
+
     var micBtn = document.getElementById('voiceToggleMicBtn');
     if (micBtn) {
       micBtn.onclick = function () {
         if (voiceState.listening) {
-          if (voiceState.recognizer) voiceState.recognizer.stop();
-          voiceState.listening = false;
-          renderVoiceModal();
+          stopListening(false);
+          if (voiceState.captureMode === 'speech') {
+            voiceState.statusNote = 'Stopped. Edit text or tap Send.';
+            renderVoiceModal();
+          }
         } else {
           startListening();
         }
@@ -564,9 +637,7 @@
 
     var inputEl = document.getElementById('voiceTranscriptInput');
     if (inputEl) {
-      inputEl.oninput = function () {
-        voiceState.transcript = inputEl.value;
-      };
+      inputEl.oninput = function () { voiceState.transcript = inputEl.value; };
       inputEl.onkeydown = function (e) {
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
@@ -579,9 +650,11 @@
     if (stopOrClear) {
       stopOrClear.onclick = function () {
         if (voiceState.listening) {
-          stopListening();
-          voiceState.statusNote = 'Tap mic to speak or edit text.';
-          renderVoiceModal();
+          stopListening(false);
+          if (voiceState.captureMode === 'speech') {
+            voiceState.statusNote = 'Tap mic to speak or edit text.';
+            renderVoiceModal();
+          }
         } else {
           voiceState.transcript = '';
           voiceState.alternatives = [];
@@ -632,7 +705,7 @@
 
   document.addEventListener('visibilitychange', function () {
     if (document.hidden && voiceState.listening) {
-      stopListening();
+      stopListening(true);
       renderVoiceModal();
     }
   });

@@ -45,6 +45,7 @@
     setupSheets: () => postInventory('setupSheets'),
     seedSampleData: () => postInventory('seedSampleData'),
     createProduct: (payload) => postInventory('createProduct', payload),
+    bulkCreateProducts: (items) => postInventory('bulkCreateProducts', { items }),
     updateProduct: (payload) => postInventory('updateProduct', payload),
     setProductActive: (productId, active) => postInventory('setProductActive', { product_id: productId, active: !!active }),
     adjustStock: (payload) => postInventory('adjustStock', payload),
@@ -65,6 +66,11 @@
       requestJson('/api/voice', {
         method: 'POST',
         body: JSON.stringify({ action: 'interpret', transcript, languageHint })
+      }),
+    interpretVoiceAudio: (audioBase64, mimeType, languageHint) =>
+      requestJson('/api/voice', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'interpretAudio', audioBase64, mimeType, languageHint })
       }),
     executeConfirmedVoiceAction: (confirmedAction) =>
       requestJson('/api/voice', {
