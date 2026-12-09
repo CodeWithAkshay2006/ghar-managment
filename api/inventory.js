@@ -20,7 +20,8 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: 'Method not allowed' });
     }
 
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : req.body;
+    const body = typeof rawBody === 'string' ? JSON.parse(rawBody || '{}') : (rawBody || {});
     const action = String(body.action || '').trim();
     const payload = body.payload || {};
 

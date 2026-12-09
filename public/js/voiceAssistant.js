@@ -103,8 +103,11 @@
             voiceState.processing = false;
             if (res && res.transcript) {
               voiceState.transcript = res.transcript;
+              voiceState.statusNote = 'Heard your command. Edit text if needed or confirm below.';
+            } else {
+              voiceState.isErrorNote = true;
+              voiceState.statusNote = 'Could not hear clear words. Tap mic to try again or type below.';
             }
-            voiceState.statusNote = 'Heard your command. Edit text if needed or confirm below.';
             voiceState.responseCard = res;
             if (res && res.type === 'ANSWER' && !global.GharState.store.voiceMuted) {
               global.GharSpeech.speak(res.answer || res.title, voiceState.language);
@@ -124,6 +127,7 @@
       },
       onError: function (errCode) {
         voiceState.listening = false;
+        voiceState.processing = false;
         voiceState.activeSession = null;
         voiceState.isErrorNote = true;
         voiceState.statusNote = global.GharSpeech.getFriendlySpeechErrorMessage(errCode);
@@ -625,8 +629,12 @@
       micBtn.onclick = function () {
         if (voiceState.listening) {
           stopListening(false);
-          if (voiceState.captureMode === 'speech') {
-            voiceState.statusNote = 'Stopped. Edit text or tap Send.';
+          if (voiceState.captureMode === 'audio') {
+            voiceState.processing = true;
+            voiceState.statusNote = 'Transcribing your voice...';
+            renderVoiceModal();
+          } else {
+            voiceState.statusNote = voiceState.transcript ? 'Tap Send or edit text.' : 'Stopped. Tap mic to speak or type below.';
             renderVoiceModal();
           }
         } else {
@@ -651,8 +659,12 @@
       stopOrClear.onclick = function () {
         if (voiceState.listening) {
           stopListening(false);
-          if (voiceState.captureMode === 'speech') {
-            voiceState.statusNote = 'Tap mic to speak or edit text.';
+          if (voiceState.captureMode === 'audio') {
+            voiceState.processing = true;
+            voiceState.statusNote = 'Transcribing your voice...';
+            renderVoiceModal();
+          } else {
+            voiceState.statusNote = voiceState.transcript ? 'Tap Send or edit text.' : 'Tap mic to speak or edit text.';
             renderVoiceModal();
           }
         } else {

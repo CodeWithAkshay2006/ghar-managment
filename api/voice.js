@@ -13,7 +13,8 @@ export default async function handler(req, res) {
   }
 
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : req.body;
+    const body = typeof rawBody === 'string' ? JSON.parse(rawBody || '{}') : (rawBody || {});
     const repo = createSheetsRepo({ env: process.env });
     const inventoryService = createInventoryService(repo);
     const voiceService = createVoiceService(inventoryService, { env: process.env });

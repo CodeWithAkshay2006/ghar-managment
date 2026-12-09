@@ -250,6 +250,8 @@
 
     var isStarted = false;
     var hasEnded = false;
+    var finalSent = false;
+    var latestTranscript = '';
     var silenceTimer = null;
 
     function clearSilenceTimer() {
@@ -270,6 +272,8 @@
 
     recognition.onstart = function () {
       isStarted = true;
+      finalSent = false;
+      latestTranscript = '';
       onStateChange('listening');
     };
 
@@ -277,6 +281,15 @@
       clearSilenceTimer();
       isStarted = false;
       hasEnded = true;
+      if (!finalSent && latestTranscript.trim()) {
+        finalSent = true;
+        onFinal({
+          transcript: latestTranscript.trim(),
+          confidence: 0,
+          alternatives: [{ transcript: latestTranscript.trim(), confidence: 0 }],
+          lang: lang
+        });
+      }
       onStateChange('idle');
     };
 
@@ -291,33 +304,44 @@
 
     recognition.onresult = function (event) {
       clearSilenceTimer();
-      var interimTranscript = '';
-      var finalResultData = null;
+      var fullText = '';
+      var hasFinal = false;
+      var alternatives = [];
+      var confidence = 0;
 
-      for (var i = event.resultIndex; i < event.results.length; i++) {
+      for (var i = 0; i < event.results.length; i++) {
         var result = event.results[i];
+        var seg = result && result[0] ? String(result[0].transcript || '') : '';
+        fullText += seg;
         if (result.isFinal) {
-          var primary = result[0];
-          var alternatives = [];
-          for (var j = 0; j < result.length; j++) {
-            alternatives.push({
-              transcript: result[j].transcript,
-              confidence: result[j].confidence || 0
-            });
+          hasFinal = true;
+          confidence = result[0].confidence || confidence;
+          if (i === event.results.length - 1) {
+            for (var j = 0; j < result.length; j++) {
+              alternatives.push({
+                transcript: result[j].transcript,
+                confidence: result[j].confidence || 0
+              });
+            }
           }
-          finalResultData = {
-            transcript: primary.transcript,
-            confidence: primary.confidence || 0,
-            alternatives: alternatives,
-            lang: lang
-          };
-        } else {
-          interimTranscript += result[0].transcript;
         }
       }
 
-      if (interimTranscript) onInterim(interimTranscript);
-      if (finalResultData) onFinal(finalResultData);
+      fullText = fullText.trim();
+      if (fullText) {
+        latestTranscript = fullText;
+        onInterim(fullText);
+      }
+
+      if (hasFinal && fullText) {
+        finalSent = true;
+        onFinal({
+          transcript: fullText,
+          confidence: confidence,
+          alternatives: alternatives.length ? alternatives : [{ transcript: fullText, confidence: confidence }],
+          lang: lang
+        });
+      }
     };
 
     return {
