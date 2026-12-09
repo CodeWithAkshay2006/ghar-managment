@@ -1,0 +1,9 @@
+{
+  "name": "Ghar Manager",
+  "short_name": "Ghar Manager",
+  "description": "Voice-first personal household inventory, expiry, and shopping list tracker.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F5F7",
+  "theme_color": "#1F7A54"
+}

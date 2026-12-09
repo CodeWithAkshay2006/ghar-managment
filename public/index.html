@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1F7A54">
+  <title>Ghar Manager</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div id="toastBanner" class="toast hidden" role="status" aria-live="polite">
+    <span id="toastMessage"></span>
+  </div>
+
+  <div class="app-shell">
+    <div id="appMain" aria-live="polite">
+      <header class="screen-header">
+        <div class="header-row">
+          <div>
+            <h1 class="t-headline">Good morning!</h1>
+            <p class="t-body muted">Loading your household stock...</p>
+          </div>
+        </div>
+      </header>
+      <main class="main-content">
+        <div class="card">
+          <p class="t-body muted">Connecting to your spreadsheet...</p>
+        </div>
+      </main>
+    </div>
+
+    <div id="floatingMicBar" class="fab-bar hidden">
+      <button type="button" id="openTypeCommandBtn" class="fab-type-btn" aria-label="Type a household command">
+        <span class="material-symbols-outlined" style="font-size:20px;" aria-hidden="true">keyboard</span>
+        <span>Type</span>
+      </button>
+      <button type="button" id="openVoiceModalBtn" class="mic-fab" aria-label="Speak to Ghar Manager">
+        <span class="material-symbols-outlined" style="font-size:32px;" aria-hidden="true">mic</span>
+      </button>
+    </div>
+
+    <nav id="bottomNavBar" class="bottom-nav hidden" aria-label="Primary navigation">
+      <ul class="bottom-nav-grid">
+        <li>
+          <button type="button" class="nav-tab" data-tab="home" aria-current="page">
+            <span class="material-symbols-outlined" style="font-size:24px;" aria-hidden="true">home</span>
+            <span class="t-label-md">Home</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-tab" data-tab="inventory">
+            <span class="material-symbols-outlined" style="font-size:24px;" aria-hidden="true">inventory_2</span>
+            <span class="t-label-md">Inventory</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-tab" data-tab="shopping">
+            <span class="material-symbols-outlined" style="font-size:24px;" aria-hidden="true">shopping_cart</span>
+            <span class="t-label-md">Shopping</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-tab" data-tab="more">
+            <span class="material-symbols-outlined" style="font-size:24px;" aria-hidden="true">more_horiz</span>
+            <span class="t-label-md">More</span>
+          </button>
+        </li>
+      </ul>
+    </nav>
+  </div>
+
+  <div id="voiceModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="voiceSheetTitle">
+    <section class="bottom-sheet" id="voiceSheetBody"></section>
+  </div>
+
+  <div id="sheetModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheetModalTitle">
+    <section class="bottom-sheet" id="sheetModalBody"></section>
+  </div>
+
+  <script src="/js/apiClient.js"></script>
+  <script src="/js/appState.js"></script>
+  <script src="/js/speech.js"></script>
+  <script src="/js/voiceAssistant.js"></script>
+  <script src="/js/appUI.js"></script>
+</body>
+</html>

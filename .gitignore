@@ -1,0 +1,26 @@
+# Secrets and local credentials
+.clasprc.json
+.env
+.env.local
+.env*.local
+.vercel
+*.secret.*
+*service-account*.json
+*credentials*.json
+local_config.json
+
+# External reference repositories & legacy non-Vercel artifacts
+Gravitas/
+voice-based-inventory-management-system/
+src/
+android/
+stitch_ghar_manager_ui_design/
+.clasp.json
+tests/ghar_manager.test.mjs
+
+# OS / Editor / Temp
+.DS_Store
+Thumbs.db
+node_modules/
+__pycache__/
+*.log

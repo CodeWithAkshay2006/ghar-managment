@@ -1,0 +1,14 @@
+{
+  "name": "ghar-manager",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ghar Manager — Voice-first Personal Household Inventory Web App (Vercel + Google Sheets + Gemini API)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs",
+    "test": "node --test tests/vercel_ghar_manager.test.mjs"
+  }
+}
