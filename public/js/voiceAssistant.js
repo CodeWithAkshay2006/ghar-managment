@@ -54,11 +54,19 @@
     voiceState.listening = false;
   }
 
+  function canUseAudioClipMode() {
+    return global.GharSpeech.isAudioRecorderSupported() && !!global.GharState.store.aiEnabled;
+  }
+
   function startAudioRecording() {
-    if (!global.GharSpeech.isAudioRecorderSupported()) {
-      voiceState.isErrorNote = true;
-      voiceState.statusNote = global.GharSpeech.getFriendlySpeechErrorMessage('unsupported');
+    if (!canUseAudioClipMode()) {
+      voiceState.isErrorNote = false;
+      voiceState.statusNote = 'Live browser mic works without AI on Chrome/Edge. Here, tap the box below and use your keyboard mic (Gboard) or type!';
       renderVoiceModal();
+      setTimeout(function () {
+        var el = document.getElementById('voiceTranscriptInput');
+        if (el) el.focus();
+      }, 60);
       return;
     }
 
@@ -167,17 +175,20 @@
           .map(function (a) { return String(a.transcript || '').trim(); })
           .filter(function (t, idx, arr) { return t && arr.indexOf(t) === idx; });
         voiceState.isErrorNote = false;
-        voiceState.statusNote = voiceState.transcript
-          ? 'Tap the text to edit, then press Send.'
-          : 'Did not hear clearly. Tap mic to try again.';
-        renderVoiceModal();
+        if (voiceState.transcript) {
+          voiceState.statusNote = 'Heard: "' + voiceState.transcript + '". Edit above if needed.';
+          submitTranscript();
+        } else {
+          voiceState.statusNote = 'Did not hear clearly. Tap mic to try again.';
+          renderVoiceModal();
+        }
       },
       onError: function (errCode) {
         voiceState.listening = false;
         voiceState.activeSession = null;
-        // Seamless automatic fallback to Universal Audio Mic when live browser speech service fails (e.g. Firefox/Brave/network)
+        // Seamless automatic fallback to Universal Audio Mic only when AI audio transcription is enabled
         if ((errCode === 'network' || errCode === 'unsupported' || errCode === 'lang_unsupported') &&
-            global.GharSpeech.isAudioRecorderSupported()) {
+            canUseAudioClipMode()) {
           startAudioRecording();
           return;
         }
@@ -208,12 +219,16 @@
   function startListening() {
     if (voiceState.captureMode === 'speech' && global.GharSpeech.isSpeechRecognitionSupported()) {
       startSpeechRecognition();
-    } else if (global.GharSpeech.isAudioRecorderSupported()) {
+    } else if (canUseAudioClipMode()) {
       startAudioRecording();
     } else {
-      voiceState.isErrorNote = true;
-      voiceState.statusNote = global.GharSpeech.getFriendlySpeechErrorMessage('unsupported');
+      voiceState.isErrorNote = false;
+      voiceState.statusNote = 'Live voice works without AI on Chrome/Edge/Safari. On this browser, type or use your keyboard mic below!';
       renderVoiceModal();
+      setTimeout(function () {
+        var el = document.getElementById('voiceTranscriptInput');
+        if (el) el.focus();
+      }, 60);
     }
   }
 
@@ -234,7 +249,7 @@
     voiceState.selectedMatchMap = {};
     voiceState.isErrorNote = false;
 
-    var anyMicSupported = global.GharSpeech.isSpeechRecognitionSupported() || global.GharSpeech.isAudioRecorderSupported();
+    var anyMicSupported = global.GharSpeech.isSpeechRecognitionSupported() || canUseAudioClipMode();
     voiceState.statusNote = mode === 'type'
       ? 'Type your command in Hindi, English, or Hinglish.'
       : (anyMicSupported ? 'Tap mic or speak now.' : global.GharSpeech.getFriendlySpeechErrorMessage('unsupported'));
@@ -512,7 +527,7 @@
 
     var esc = global.GharState.escapeHtml;
     var muted = global.GharState.store.voiceMuted;
-    var bothModes = global.GharSpeech.isSpeechRecognitionSupported() && global.GharSpeech.isAudioRecorderSupported();
+    var bothModes = global.GharSpeech.isSpeechRecognitionSupported() && canUseAudioClipMode();
 
     var cardHtml = '';
     if (voiceState.responseCard) {
@@ -573,11 +588,11 @@
         '<div id="voiceStatusNote" class="t-label-md ' + (voiceState.isErrorNote ? 'text-error' : 'muted') + '" style="text-align:center;">' + esc(voiceState.statusNote) + '</div>' +
         (bothModes
           ? '<button type="button" id="voiceSwitchModeBtn" class="chip" style="box-shadow:none; background:var(--surface-variant); color:var(--on-surface-variant);">' +
-              (voiceState.captureMode === 'speech' ? 'Switch to Universal Audio Mic (Firefox/All)' : 'Switch to Live Browser Speech') +
+              (voiceState.captureMode === 'speech' ? 'Switch to Universal Audio Mic' : 'Switch to Live Browser Speech') +
             '</button>'
-          : (!global.GharSpeech.isSpeechRecognitionSupported() && global.GharSpeech.isAudioRecorderSupported()
+          : (!global.GharSpeech.isSpeechRecognitionSupported() && canUseAudioClipMode()
               ? '<span class="pill pill-ok">Universal Browser Mic Active</span>'
-              : '')) +
+              : '<span class="pill pill-neutral">' + (global.GharState.store.aiEnabled ? 'AI + Rule Voice Ready' : 'Works Offline / No-AI Mode') + '</span>')) +
       '</div>' +
 
       '<div class="field-group">' +

@@ -8,9 +8,11 @@ export default async function handler(req, res) {
   const expected = String(process.env.APP_PASSCODE || '').trim();
 
   if (req.method === 'GET') {
+    const aiEnabled = !!String(process.env.GEMINI_API_KEY || '').trim();
     return res.status(200).json({
       passcodeRequired: !!expected,
-      authorized: isRequestAuthorized(req, process.env)
+      authorized: isRequestAuthorized(req, process.env),
+      aiEnabled
     });
   }
 

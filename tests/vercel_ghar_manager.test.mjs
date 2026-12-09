@@ -324,6 +324,60 @@ test('RuleParser & GeminiService: Hinglish/Hindi commands, fallback resilience, 
   await assert.rejects(() => voice.interpretVoiceAudio('AAAA', 'text/html', 'english'), /Unsupported audio format/i);
 });
 
+test('No-AI Voice Mode (without GEMINI_API_KEY): handles Hindi, English, Hinglish, and ambiguity cleanly', async () => {
+  const mock = createSheetsApiMock();
+  const noAiEnv = { ...mock.env, GEMINI_API_KEY: '' };
+  const repo = createSheetsRepo({ env: noAiEnv, fetchImpl: mock.fetchImpl });
+  const inv = createInventoryService(repo);
+  const voice = createVoiceService(inv, { env: noAiEnv, fetchImpl: mock.fetchImpl });
+
+  await inv.seedSampleHouseholdData();
+
+  // 1) Hinglish ADD_STOCK -> CONFIRMATION without AI
+  const addRes = await voice.interpretVoiceCommand('5 kilo atta add kar do', 'hinglish');
+  assert.equal(addRes.type, 'CONFIRMATION');
+  assert.equal(addRes.parserSource, 'rules');
+  assert.equal(addRes.items[0].product_name, 'Atta (Aashirvaad)');
+  assert.equal(addRes.items[0].quantity, 5);
+
+  // 2) Ambiguous "Ek packet biscuit khatam ho gaya" -> CLARIFICATION (does NOT guess!)
+  const ambigRes = await voice.interpretVoiceCommand('Ek packet biscuit khatam ho gaya', 'hinglish');
+  assert.equal(ambigRes.type, 'CLARIFICATION');
+  assert.equal(ambigRes.clarifications[0].reason, 'AMBIGUOUS_PRODUCT');
+
+  // 3) Hindi Devanagari ADD_STOCK
+  const devRes = await voice.interpretVoiceCommand('5 किलो आटा जोड़ो', 'hindi');
+  assert.equal(devRes.type, 'CONFIRMATION');
+  assert.equal(devRes.items[0].product_name, 'Atta (Aashirvaad)');
+  assert.equal(devRes.items[0].quantity, 5);
+
+  // 4) SET_QUANTITY "Cheeni 2 kilo hai"
+  const setRes = await voice.interpretVoiceCommand('Cheeni 2 kilo hai', 'hinglish');
+  assert.equal(setRes.type, 'CONFIRMATION');
+  assert.equal(setRes.intent, 'SET_QUANTITY');
+  assert.equal(setRes.items[0].product_name, 'Sugar');
+  assert.equal(setRes.items[0].after_quantity, 2);
+
+  // 5) Read-only GET_STOCK "Ghar mein kitna doodh bacha hai?"
+  const queryRes = await voice.interpretVoiceCommand('Ghar mein kitna doodh bacha hai?', 'hinglish');
+  assert.equal(queryRes.type, 'ANSWER');
+  assert.match(queryRes.answer, /Amul Taaza Milk/);
+
+  // 6) Multi-item shopping list "Parle G aur namkeen shopping list mein add kar do"
+  const shopRes = await voice.interpretVoiceCommand('Parle G aur namkeen shopping list mein add kar do', 'hinglish');
+  assert.equal(shopRes.type, 'CONFIRMATION');
+  assert.equal(shopRes.intent, 'ADD_SHOPPING_ITEM');
+  assert.equal(shopRes.items.length, 2);
+
+  // 7) Audio recording without GEMINI_API_KEY returns calm CLARIFICATION (no crash)
+  const audioNoKey = await voice.interpretVoiceAudio('data:audio/webm;base64,UklGRg==', 'audio/webm', 'hinglish');
+  assert.equal(audioNoKey.type, 'CLARIFICATION');
+  assert.equal(audioNoKey.clarificationType, 'AUDIO_NEEDS_KEY');
+
+  // Zero Gemini API calls were made
+  assert.equal(mock.geminiCalls.length, 0);
+});
+
 test('Household presets: all 8 categories covered with Hindi/Hinglish/English & bulkCreateProducts works', async () => {
   const mock = createSheetsApiMock();
   const repo = createSheetsRepo({ env: mock.env, fetchImpl: mock.fetchImpl });

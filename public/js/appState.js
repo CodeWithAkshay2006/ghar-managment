@@ -15,6 +15,7 @@
   var AppStore = {
     state: null,
     passcodeRequired: false,
+    aiEnabled: false,
     activeTab: 'home',
     moreSubView: 'menu',
     historyFilter: 'all',

@@ -1264,6 +1264,7 @@
     global.GharApi.getAuthStatus()
       .then(function (auth) {
         store.passcodeRequired = !!(auth && auth.passcodeRequired);
+        store.aiEnabled = !!(auth && auth.aiEnabled);
         if (auth && auth.passcodeRequired && !auth.authorized) {
           renderPasscodeScreen();
           return null;
